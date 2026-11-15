@@ -20,10 +20,21 @@ function dateValide(v) {
 
 const LIVRAISON_OUVERTE = ['planifiee', 'en_cours'];
 
-/** Commande encore à livrer (confirmée, en préparation, payée sans livraison, ou livraison planifiée). */
-function estALivrer(c) {
-  if (['confirmee', 'en_preparation', 'payee'].includes(readStatus(c))) return true;
-  return toArray(c.livraisons || c.deliveries).some((l) => LIVRAISON_OUVERTE.includes(l?.statutLivraison));
+/**
+ * Commande encore à livrer : confirmée, en préparation, ou avec une livraison planifiée / en cours.
+ * Une commande payée est une vente terminée : elle n'est à livrer que si sa date de livraison est à venir
+ * (payée d'avance, livrée à la sortie de la bande par exemple).
+ */
+function estALivrer(c, now = new Date()) {
+  const statut = readStatus(c);
+  if (['annulee', 'livree'].includes(statut)) return false;
+  if (toArray(c.livraisons || c.deliveries).some((l) => LIVRAISON_OUVERTE.includes(l?.statutLivraison))) return true;
+  if (['confirmee', 'en_preparation'].includes(statut)) return true;
+  if (statut === 'payee') {
+    const d = dateValide(c.date_livraison || c.dateLivraison);
+    return !!d && jour(d) >= jour(now);
+  }
+  return false;
 }
 
 /** Date prévue de livraison : la plus proche des livraisons planifiées, sinon la date de la commande ; null si inconnue. */
@@ -86,7 +97,7 @@ function alertesCommandes(commandes, now = new Date()) {
     });
   }
 
-  const aLivrer = commandes.filter(estALivrer);
+  const aLivrer = commandes.filter((c) => estALivrer(c, now));
   const liv = repartirParDate(aLivrer, now, 0);
   if (liv.dues > 0 || liv.prochaine) {
     out.push({

@@ -26,16 +26,26 @@ test('une commande à livrer en décembre ne crée pas de tâche pour aujourd’
   assert.match(a.message, /prochaine le 20 décembre/);
 });
 
-test('commandes sans date ou dues : tâche aujourd’hui, avec le nombre prévu plus tard', () => {
-  const alertes = l.alertesCommandes([
+test('commandes payées sans livraison à venir : ventes terminées, pas de tâche', () => {
+  const historique = [
     { statut: 'payee' },
     { statut: 'payee', date_livraison: '2026-11-14' },
+    { statut: 'payee', livraisons: [{ statutLivraison: 'livree', dateLivraisonPrevue: '2026-11-01' }] },
+    { statut: 'en_attente' },
+  ];
+  assert.deepEqual(l.alertesCommandes(historique, now), []);
+});
+
+test('commandes sans date ou dues : tâche aujourd’hui, avec le nombre prévu plus tard', () => {
+  const alertes = l.alertesCommandes([
+    { statut: 'confirmee' },
+    { statut: 'payee', livraisons: [{ statutLivraison: 'planifiee', dateLivraisonPrevue: '2026-11-14' }] },
     { statut: 'payee', date_livraison: '2026-12-20' },
-    { statut: 'livree', date_livraison: '2026-11-10' },
+    { statut: 'payee' },
   ], now);
-  assert.equal(alertes.length, 1);
-  assert.equal(new Date(alertes[0].dateEcheance).getDate(), 15);
-  assert.equal(alertes[0].message, '2 commandes à livrer (+ 1 plus tard)');
+  const livrer = alertes.find((a) => a.titre === 'Commandes à livrer');
+  assert.equal(new Date(livrer.dateEcheance).getDate(), 15);
+  assert.equal(livrer.message, '2 commandes à livrer (+ 1 plus tard)');
 });
 
 test('préparation : 2 jours avant la livraison', () => {
