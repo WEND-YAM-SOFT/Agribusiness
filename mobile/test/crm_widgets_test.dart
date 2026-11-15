@@ -315,4 +315,66 @@ void main() {
     expect(find.text('Awa Diop Ndiaye'), findsOneWidget);
   });
 
+  testWidgets('Pipeline : une erreur de chargement est affichée au lieu de colonnes vides', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    _setSize(tester, const Size(1200, 900));
+    final crm = _PipelineEnErreur();
+    await tester.pumpWidget(_app(const PipelineTab(), crm: crm));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('pipeline-erreur')), findsOneWidget);
+    expect(find.textContaining('column commandes.status does not exist'), findsOneWidget);
+    await tester.tap(find.text('Réessayer'));
+    await tester.pumpAndSettle();
+    expect(crm.essais, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Clients : filtres à choix multiples et tri dans des menus déroulants', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    _setSize(tester, const Size(1200, 900));
+    final clients = [
+      Client(id: 'c1', prenom: 'Awa', nom: 'Diop', telephone: '1', statut: 'actif', createdAt: DateTime(2026, 1, 5)),
+      Client(id: 'c2', prenom: 'Bintou', nom: 'Bado', telephone: '2', statut: 'prospect', createdAt: DateTime(2026, 6, 1)),
+      Client(id: 'c3', prenom: 'Issa', nom: 'Zongo', telephone: '3', statut: 'inactif', createdAt: DateTime(2026, 3, 1)),
+    ];
+    await tester.pumpWidget(_app(const ClientsTab(), crm: FakeCrmProvider(), clients: clients));
+    await tester.pumpAndSettle();
+    expect(find.byType(ChoiceChip), findsNothing, reason: 'plus de rangée de puces');
+    double y(String t) => tester.getTopLeft(find.text(t)).dy;
+    expect(y('Bintou Bado'), lessThan(y('Awa Diop')), reason: 'tri par nom par défaut');
+
+    // Deux statuts cochés en même temps.
+    await tester.tap(find.text('Filtres'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('filtre-client-prospect')).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('filtre-client-inactif')).first);
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(5, 880));
+    await tester.pumpAndSettle();
+    expect(find.text('Awa Diop'), findsNothing);
+    expect(find.text('Bintou Bado'), findsOneWidget);
+    expect(find.text('Issa Zongo'), findsOneWidget);
+    expect(find.textContaining('2 clients · Prospects, Inactifs'), findsOneWidget);
+
+    // Tri par date de création, plus anciens d'abord.
+    await tester.tap(find.text('Nom (A → Z)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('tri-client-ancien')).first);
+    await tester.pumpAndSettle();
+    expect(y('Issa Zongo'), lessThan(y('Bintou Bado')));
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('crm.clients.tri'), 'ancien');
+    expect(prefs.getStringList('crm.clients.filtres'), containsAll(['prospect', 'inactif']));
+    expect(tester.takeException(), isNull);
+  });
+
+}
+
+class _PipelineEnErreur extends FakeCrmProvider {
+  int essais = 0;
+  @override
+  String? get pipelineErreur => 'column commandes.status does not exist';
+  @override
+  Future<void> chargerPipelineCommercial() async => essais++;
 }

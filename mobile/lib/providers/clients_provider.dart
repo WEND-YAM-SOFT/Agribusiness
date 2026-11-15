@@ -12,7 +12,8 @@ class ClientsProvider with ChangeNotifier {
   bool _isLoading = false;
   bool _filtresRestaures = false;
   String _searchQuery = '';
-  String _crmStatut = '';
+  Set<String> _crmFiltres = {};
+  String _crmTri = 'nom';
   String? _lastError;
   int _visibleCount = 40;
   static const int _pageSize = 40;
@@ -20,7 +21,9 @@ class ClientsProvider with ChangeNotifier {
   List<Client> get clients => _clients;
   bool get isLoading => _isLoading;
   String get searchQuery => _searchQuery;
-  String? get crmStatutFilter => _crmStatut.isEmpty ? null : _crmStatut;
+  /// Filtres cumulables de la liste CRM (statuts, sansContact, meilleurs) et tri choisi.
+  Set<String> get crmFiltres => _crmFiltres;
+  String get crmTri => _crmTri;
   String? get lastError => _lastError;
   bool get hasMore => _visibleCount < _clients.length;
 
@@ -93,20 +96,22 @@ class ClientsProvider with ChangeNotifier {
     final query = _searchQuery.trim();
     if (query.length >= 2) {
       await rechercherClients(query, sauvegarder: false);
-      if (crmStatutFilter != null) {
-        _clients = _clients.where((c) => c.statut == crmStatutFilter).toList();
-        notifyListeners();
-      }
       return;
     }
-
-    await chargerClients(statut: crmStatutFilter);
+    // Tous les clients : les filtres (cumulables) et le tri sont appliqués dans l'application.
+    await chargerClients();
   }
 
-  Future<void> filtrerClientsCrm(String? statut) async {
-    _crmStatut = statut ?? '';
+  Future<void> definirFiltresCrm(Set<String> filtres) async {
+    _crmFiltres = {...filtres};
+    notifyListeners();
     await _sauvegarderFiltres();
-    await chargerClientsPourCrm();
+  }
+
+  Future<void> definirTriCrm(String tri) async {
+    _crmTri = tri;
+    notifyListeners();
+    await _sauvegarderFiltres();
   }
 
   Future<void> rechercherClientsCrm(String query) async {
@@ -178,7 +183,11 @@ class ClientsProvider with ChangeNotifier {
   Future<void> _restaurerFiltres() async {
     final prefs = await SharedPreferences.getInstance();
     _searchQuery = prefs.getString('clients.searchQuery') ?? '';
-    _crmStatut = prefs.getString('crm.clients.statut') ?? '';
+    final filtres = prefs.getStringList('crm.clients.filtres');
+    // Ancien réglage : un seul statut.
+    final ancienStatut = prefs.getString('crm.clients.statut') ?? '';
+    _crmFiltres = filtres != null ? filtres.toSet() : {if (ancienStatut.isNotEmpty) ancienStatut};
+    _crmTri = prefs.getString('crm.clients.tri') ?? 'nom';
     _filtresRestaures = true;
     notifyListeners();
   }
@@ -186,6 +195,7 @@ class ClientsProvider with ChangeNotifier {
   Future<void> _sauvegarderFiltres() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('clients.searchQuery', _searchQuery);
-    await prefs.setString('crm.clients.statut', _crmStatut);
+    await prefs.setStringList('crm.clients.filtres', _crmFiltres.toList());
+    await prefs.setString('crm.clients.tri', _crmTri);
   }
 }

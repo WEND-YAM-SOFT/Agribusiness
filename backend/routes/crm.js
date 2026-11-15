@@ -100,7 +100,8 @@ function safeJsonParse(value) {
   }
 }
 
-async function getCommandesCompat(api, companyId, columns = 'id,client_id,statut,status,montant_total,created_at') {
+// La table commandes n'a pas de colonne « status » : la demander faisait échouer tout le pipeline.
+async function getCommandesCompat(api, companyId, columns = 'id,client_id,statut,montant_total,created_at') {
   let lastError = null;
   for (const companyColumn of COMMANDES_COMPANY_COLUMNS) {
     const result = await api

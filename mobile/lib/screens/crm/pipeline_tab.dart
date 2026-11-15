@@ -97,6 +97,32 @@ class _PipelineTabState extends State<PipelineTab> {
           ),
         ),
         if (crm.isLoading && deals.isEmpty) const LinearProgressIndicator(minHeight: 2),
+        if (crm.pipelineErreur != null && !crm.isLoading)
+          Container(
+            key: const ValueKey('pipeline-erreur'),
+            margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.errorContainer,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.error_outline, color: Theme.of(context).colorScheme.onErrorContainer),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Le pipeline n’a pas pu être chargé : ${crm.pipelineErreur}',
+                    style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer, fontSize: 13),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => context.read<CrmProvider>().chargerPipelineCommercial(),
+                  child: const Text('Réessayer'),
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: _view == _PipelineView.tableau
               ? KanbanBoard<PipelineDeal>(

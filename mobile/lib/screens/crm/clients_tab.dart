@@ -13,41 +13,65 @@ import 'client_detail_screen.dart';
 import 'client_form_dialog.dart';
 import 'crm_common.dart';
 
-/// Vues enregistrées façon HubSpot.
-enum ClientsView { tous, prospects, actifs, inactifs, sansContact, topClients }
+/// Filtres cumulables de la liste des clients (menu déroulant à choix multiples).
+const clientsFiltresStatut = {'prospect': 'Prospects', 'actif': 'Actifs', 'inactif': 'Inactifs'};
+const clientsFiltresAutres = {'sansContact': 'Sans contact 30 j', 'meilleurs': 'Meilleurs clients'};
 
-const _viewLabels = {
-  ClientsView.tous: 'Tous',
-  ClientsView.prospects: 'Prospects',
-  ClientsView.actifs: 'Actifs',
-  ClientsView.inactifs: 'Inactifs',
-  ClientsView.sansContact: 'Sans contact 30 j',
-  ClientsView.topClients: 'Meilleurs clients',
+/// Ordres de tri de la liste des clients.
+const clientsTris = {
+  'nom': 'Nom (A → Z)',
+  'nom_desc': 'Nom (Z → A)',
+  'recent': 'Plus récents d’abord',
+  'ancien': 'Plus anciens d’abord',
 };
 
-const _viewStatut = {
-  ClientsView.prospects: 'prospect',
-  ClientsView.actifs: 'actif',
-  ClientsView.inactifs: 'inactif',
-};
+String _cleTri(Client c) {
+  const accents = {'à': 'a', 'â': 'a', 'ä': 'a', 'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e', 'î': 'i', 'ï': 'i', 'ô': 'o', 'ö': 'o', 'ù': 'u', 'û': 'u', 'ü': 'u', 'ç': 'c'};
+  final brut = '${c.nom} ${c.prenom}'.trim().toLowerCase();
+  return brut.split('').map((ch) => accents[ch] ?? ch).join();
+}
 
-/// Applique les vues calculées côté application (les vues par statut sont filtrées par l'API).
-List<Client> applyClientsView(List<Client> clients, ClientsView view, {DateTime? now}) {
+/// Filtre puis trie les clients. Statuts cumulés (l'un ou l'autre) ; « Sans contact 30 j » et
+/// « Meilleurs clients » (20 plus gros CA) s'ajoutent comme conditions supplémentaires.
+List<Client> filtrerEtTrierClients(
+  List<Client> clients, {
+  Set<String> filtres = const {},
+  String tri = 'nom',
+  DateTime? now,
+}) {
   final today = now ?? DateTime.now();
-  switch (view) {
-    case ClientsView.sansContact:
-      return clients
-          .where((c) => c.statut != 'inactif')
-          .where((c) => c.dernierContactLe == null || today.difference(c.dernierContactLe!).inDays >= 30)
-          .toList();
-    case ClientsView.topClients:
-      return ([...clients]..sort((a, b) => b.chiffreAffairesCumul.compareTo(a.chiffreAffairesCumul)))
-          .where((c) => c.chiffreAffairesCumul > 0)
-          .take(20)
-          .toList();
-    default:
-      return clients;
+  final statuts = filtres.where(clientsFiltresStatut.containsKey).toSet();
+  var out = clients.where((c) => statuts.isEmpty || statuts.contains(c.statut)).toList();
+  if (filtres.contains('sansContact')) {
+    out = out
+        .where((c) => c.statut != 'inactif')
+        .where((c) => c.dernierContactLe == null || today.difference(c.dernierContactLe!).inDays >= 30)
+        .toList();
   }
+  if (filtres.contains('meilleurs')) {
+    out = (out.where((c) => c.chiffreAffairesCumul > 0).toList()
+          ..sort((a, b) => b.chiffreAffairesCumul.compareTo(a.chiffreAffairesCumul)))
+        .take(20)
+        .toList();
+  }
+  int parNom(Client a, Client b) => _cleTri(a).compareTo(_cleTri(b));
+  int parDate(Client a, Client b) {
+    // Clients sans date de création en dernier.
+    if (a.createdAt == null || b.createdAt == null) return a.createdAt == null ? (b.createdAt == null ? 0 : 1) : -1;
+    return a.createdAt!.compareTo(b.createdAt!);
+  }
+
+  switch (tri) {
+    case 'nom_desc':
+      out.sort((a, b) => parNom(b, a));
+    case 'recent':
+      out.sort((a, b) => a.createdAt == null || b.createdAt == null ? parDate(a, b) : parDate(b, a));
+    case 'ancien':
+      out.sort(parDate);
+    default:
+      out.sort(parNom);
+  }
+  return out;
 }
 
 class ClientsTab extends StatefulWidget {
@@ -59,7 +83,6 @@ class ClientsTab extends StatefulWidget {
 
 class _ClientsTabState extends State<ClientsTab> {
   final TextEditingController _search = TextEditingController();
-  ClientsView _view = ClientsView.tous;
 
   @override
   void initState() {
@@ -72,10 +95,6 @@ class _ClientsTabState extends State<ClientsTab> {
     await provider.ensureFiltresRestaures();
     if (!mounted) return;
     _search.text = provider.searchQuery;
-    final statut = provider.crmStatutFilter;
-    setState(() {
-      _view = _viewStatut.entries.firstWhere((e) => e.value == statut, orElse: () => const MapEntry(ClientsView.tous, '')).key;
-    });
     await provider.chargerClientsPourCrm();
   }
 
@@ -85,9 +104,86 @@ class _ClientsTabState extends State<ClientsTab> {
     super.dispose();
   }
 
-  Future<void> _selectView(ClientsView view) async {
-    setState(() => _view = view);
-    await context.read<ClientsProvider>().filtrerClientsCrm(_viewStatut[view]);
+  void _basculerFiltre(String cle, bool actif) {
+    final provider = context.read<ClientsProvider>();
+    final filtres = {...provider.crmFiltres};
+    actif ? filtres.add(cle) : filtres.remove(cle);
+    provider.definirFiltresCrm(filtres);
+  }
+
+  /// Menu déroulant à choix multiples : statuts cumulables puis vues calculées.
+  Widget _menuFiltres(ClientsProvider provider, List<Client> base, bool large) {
+    final filtres = provider.crmFiltres;
+    int nb(String cle) => filtrerEtTrierClients(base, filtres: {cle}).length;
+    CheckboxMenuButton coche(String cle, String libelle) => CheckboxMenuButton(
+          key: ValueKey('filtre-client-$cle'),
+          closeOnActivate: false,
+          value: filtres.contains(cle),
+          onChanged: (v) => _basculerFiltre(cle, v == true),
+          child: Text('$libelle (${nb(cle)})'),
+        );
+    return MenuAnchor(
+      alignmentOffset: const Offset(0, 4),
+      menuChildren: [
+        const _MenuTitre('Statut'),
+        for (final e in clientsFiltresStatut.entries) coche(e.key, e.value),
+        const Divider(height: 8),
+        const _MenuTitre('Suivi'),
+        for (final e in clientsFiltresAutres.entries) coche(e.key, e.value),
+        if (filtres.isNotEmpty) ...[
+          const Divider(height: 8),
+          MenuItemButton(
+            leadingIcon: const Icon(Icons.filter_alt_off_outlined, size: 18),
+            onPressed: () => provider.definirFiltresCrm({}),
+            child: const Text('Tous les clients'),
+          ),
+        ],
+      ],
+      builder: (context, controller, _) {
+        void toggle() => controller.isOpen ? controller.close() : controller.open();
+        final icon = Badge(
+          isLabelVisible: filtres.isNotEmpty,
+          label: Text('${filtres.length}'),
+          child: const Icon(Icons.filter_list, size: 20),
+        );
+        if (!large) return IconButton.outlined(tooltip: 'Filtres', visualDensity: VisualDensity.compact, onPressed: toggle, icon: icon);
+        return OutlinedButton.icon(
+          onPressed: toggle,
+          style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 12)),
+          icon: icon,
+          label: const Text('Filtres'),
+        );
+      },
+    );
+  }
+
+  /// Menu déroulant du tri : nom ou date de création du client.
+  Widget _menuTri(ClientsProvider provider, bool large) {
+    return MenuAnchor(
+      alignmentOffset: const Offset(0, 4),
+      menuChildren: [
+        const _MenuTitre('Trier par'),
+        for (final e in clientsTris.entries)
+          RadioMenuButton<String>(
+            key: ValueKey('tri-client-${e.key}'),
+            value: e.key,
+            groupValue: provider.crmTri,
+            onChanged: (v) => provider.definirTriCrm(v ?? 'nom'),
+            child: Text(e.value),
+          ),
+      ],
+      builder: (context, controller, _) {
+        void toggle() => controller.isOpen ? controller.close() : controller.open();
+        const icon = Icon(Icons.sort, size: 20);
+        if (!large) return IconButton.outlined(tooltip: 'Trier', visualDensity: VisualDensity.compact, onPressed: toggle, icon: icon);
+        return OutlinedButton.icon(
+          onPressed: toggle,
+          style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 12)),
+          icon: icon,
+          label: Text(clientsTris[provider.crmTri] ?? 'Trier'),
+        );
+      },
+    );
   }
 
   void _openClient(Client c) {
@@ -113,7 +209,13 @@ class _ClientsTabState extends State<ClientsTab> {
     final auth = context.watch<AuthProvider>();
     final role = (auth.user?['role'] ?? '').toString();
     final canDelete = auth.hasPermission('clients.delete') || role == 'gestionnaire_ferme';
-    final clients = applyClientsView(provider.clients.where((c) => c.statut != 'fournisseur').toList(), _view);
+    final base = provider.clients.where((c) => c.statut != 'fournisseur').toList();
+    final clients = filtrerEtTrierClients(base, filtres: provider.crmFiltres, tri: provider.crmTri);
+    final large = MediaQuery.sizeOf(context).width >= 600;
+    final libellesFiltres = [
+      for (final e in {...clientsFiltresStatut, ...clientsFiltresAutres}.entries)
+        if (provider.crmFiltres.contains(e.key)) e.value,
+    ];
 
     return Column(
       children: [
@@ -141,6 +243,10 @@ class _ClientsTabState extends State<ClientsTab> {
                 ),
               ),
               const SizedBox(width: 8),
+              _menuFiltres(provider, base, large),
+              const SizedBox(width: 6),
+              _menuTri(provider, large),
+              const SizedBox(width: 8),
               IconButton.filled(
                 tooltip: 'Nouveau client',
                 onPressed: () => showClientFormDialog(context),
@@ -150,30 +256,22 @@ class _ClientsTabState extends State<ClientsTab> {
             ],
           ),
         ),
-        SizedBox(
-          height: 46,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            children: [
-              for (final v in ClientsView.values)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    label: Text(_viewLabels[v]!),
-                    selected: _view == v,
-                    onSelected: (_) => _selectView(v),
-                  ),
-                ),
-            ],
-          ),
-        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
           child: Row(
             children: [
-              Text('${clients.length} client${clients.length > 1 ? 's' : ''}',
-                  style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12)),
+              Expanded(
+                child: Text(
+                  [
+                    '${clients.length} client${clients.length > 1 ? 's' : ''}',
+                    if (libellesFiltres.isNotEmpty) libellesFiltres.join(', '),
+                    if (!large) clientsTris[provider.crmTri] ?? '',
+                  ].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
+                ),
+              ),
             ],
           ),
         ),
@@ -183,8 +281,8 @@ class _ClientsTabState extends State<ClientsTab> {
               : clients.isEmpty
                   ? EmptyState(
                       icon: Icons.people_outline,
-                      title: 'Aucun client dans cette vue',
-                      subtitle: 'Ajoutez un client ou changez de vue.',
+                      title: 'Aucun client pour ces filtres',
+                      subtitle: 'Ajoutez un client ou changez les filtres.',
                       actionLabel: 'Nouveau client',
                       onAction: () => showClientFormDialog(context),
                     )
@@ -322,4 +420,16 @@ class _ClientTile extends StatelessWidget {
       ),
     );
   }
+}
+
+class _MenuTitre extends StatelessWidget {
+  final String texte;
+
+  const _MenuTitre(this.texte);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+        child: Text(texte, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Theme.of(context).colorScheme.primary)),
+      );
 }

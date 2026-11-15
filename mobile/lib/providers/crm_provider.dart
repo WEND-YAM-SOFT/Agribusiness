@@ -39,6 +39,10 @@ class CrmProvider with ChangeNotifier {
   bool get interactionsLoading => _interactionsLoading;
   String? get lastError => _lastError;
 
+  /// Erreur du dernier chargement du pipeline (affichée au lieu de colonnes vides).
+  String? get pipelineErreur => _pipelineErreur;
+  String? _pipelineErreur;
+
   PipelineDeal? dealPourClient(String clientId) {
     for (final d in deals) {
       if (d.clientId == clientId) return d;
@@ -203,8 +207,10 @@ class CrmProvider with ChangeNotifier {
       _montantOuvert = ((data['montantOuvert'] ?? 0) as num).toDouble();
       _previsionPonderee = ((data['previsionPonderee'] ?? 0) as num).toDouble();
       _lastError = null;
+      _pipelineErreur = null;
     } catch (e) {
       _lastError = e.toString();
+      _pipelineErreur = e.toString().replaceFirst('Exception: ', '');
       debugPrint('Erreur pipeline: $e');
     }
     _isLoading = false;

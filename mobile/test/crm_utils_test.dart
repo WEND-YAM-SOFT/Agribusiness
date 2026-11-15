@@ -220,9 +220,18 @@ void main() {
     });
   });
 
-  group('Vues clients', () {
-    Client c(String id, {String statut = 'actif', double ca = 0, DateTime? contact}) =>
-        Client(id: id, nom: id, prenom: '', telephone: '', statut: statut, chiffreAffairesCumul: ca, dernierContactLe: contact);
+  group('Filtres et tri des clients', () {
+    Client c(String id, {String statut = 'actif', double ca = 0, DateTime? contact, DateTime? cree, String? nom}) => Client(
+          id: id,
+          nom: nom ?? id,
+          prenom: '',
+          telephone: '',
+          statut: statut,
+          chiffreAffairesCumul: ca,
+          dernierContactLe: contact,
+          createdAt: cree,
+        );
+    List<String?> ids(List<Client> l) => l.map((x) => x.id).toList();
 
     test('Sans contact 30 j exclut les inactifs et les contacts récents', () {
       final clients = [
@@ -231,13 +240,34 @@ void main() {
         c('jamais'),
         c('inactif', statut: 'inactif'),
       ];
-      expect(applyClientsView(clients, ClientsView.sansContact, now: now).map((x) => x.id), ['ancien', 'jamais']);
+      expect(ids(filtrerEtTrierClients(clients, filtres: {'sansContact'}, now: now)), ['ancien', 'jamais']);
     });
 
-    test('Meilleurs clients trie par CA et ignore les CA nuls', () {
-      final clients = [c('a', ca: 100), c('b', ca: 0), c('c', ca: 500)];
-      expect(applyClientsView(clients, ClientsView.topClients).map((x) => x.id), ['c', 'a']);
-      expect(applyClientsView(clients, ClientsView.tous), hasLength(3));
+    test('Statuts cumulés et meilleurs clients', () {
+      final clients = [
+        c('a', statut: 'prospect', ca: 100),
+        c('b', statut: 'actif'),
+        c('c', statut: 'inactif', ca: 500),
+        c('d', statut: 'actif', ca: 300),
+      ];
+      expect(filtrerEtTrierClients(clients), hasLength(4));
+      expect(ids(filtrerEtTrierClients(clients, filtres: {'prospect', 'inactif'})), ['a', 'c']);
+      // Meilleurs clients : CA non nul, combiné avec le statut.
+      expect(ids(filtrerEtTrierClients(clients, filtres: {'meilleurs'})), ['a', 'c', 'd']);
+      expect(ids(filtrerEtTrierClients(clients, filtres: {'meilleurs', 'actif'})), ['d']);
+    });
+
+    test('Tri alphabétique (sans tenir compte des accents) et par date de création', () {
+      final clients = [
+        c('1', nom: 'Zongo', cree: DateTime(2026, 3, 1)),
+        c('2', nom: 'Élise', cree: DateTime(2026, 1, 1)),
+        c('3', nom: 'bado', cree: DateTime(2026, 5, 1)),
+        c('4', nom: 'Compaoré'),
+      ];
+      expect(ids(filtrerEtTrierClients(clients)), ['3', '4', '2', '1']);
+      expect(ids(filtrerEtTrierClients(clients, tri: 'nom_desc')), ['1', '2', '4', '3']);
+      expect(ids(filtrerEtTrierClients(clients, tri: 'recent')), ['3', '1', '2', '4'], reason: 'sans date en dernier');
+      expect(ids(filtrerEtTrierClients(clients, tri: 'ancien')), ['2', '1', '3', '4']);
     });
   });
 }
