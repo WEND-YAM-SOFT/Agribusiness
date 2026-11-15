@@ -3,6 +3,7 @@ const { getAdminClient } = require('../services/supabase');
 const { getCompanyIdForUser } = require('../services/company_scope');
 const { requirePermission, requireAdmin } = require('../middleware/auth');
 const { normalizeChecklist, resetChecklist, writeWithOptionalColumns, nextEcheance } = require('../services/task_utils');
+const { alertesCommandes } = require('../services/livraisons_a_faire');
 
 // Colonnes ajoutées par scripts/sql/add_alertes_planner.sql (ignorées tant que la migration n'est pas faite).
 const PLANNER_COLUMNS = ['assigne_a', 'checklist', 'progression'];
@@ -17,10 +18,6 @@ function csvEscape(value) {
 
 function toCsv(rows) {
   return rows.map((row) => row.map(csvEscape).join(',')).join('\n');
-}
-
-function readStatus(row) {
-  return (row?.statut || row?.status || '').toString();
 }
 
 function toArray(value) {
@@ -197,38 +194,7 @@ router.get('/automatiques', requirePermission('alertes.read'), async (req, res) 
     const commandesRes = await api.from('commandes').select('*').eq('company_id', companyId);
     if (commandesRes.error) return res.status(500).json({ message: commandesRes.error.message });
 
-    const commandes = commandesRes.data || [];
-    const commandesApreparer = commandes.filter((c) => ['confirmee', 'en_preparation'].includes(readStatus(c))).length;
-    if (commandesApreparer > 0) {
-      alertes.push({
-        id: 'commercial-prepare',
-        titre: 'Commandes à préparer',
-        message: `${commandesApreparer} commande(s) à préparer`,
-        type: 'vente',
-        priorite: 'haute',
-        dateEcheance: maintenant.toISOString(),
-        source: 'commercial',
-        automatique: true,
-      });
-    }
-
-    const commandesAlivrer = commandes.filter((c) => {
-      if (['confirmee', 'en_preparation', 'payee'].includes(readStatus(c))) return true;
-      return toArray(c.livraisons || c.deliveries || []).some((l) => ['planifiee', 'en_cours'].includes(l.statutLivraison));
-    }).length;
-
-    if (commandesAlivrer > 0) {
-      alertes.push({
-        id: 'commercial-livraison',
-        titre: 'Commandes à livrer',
-        message: `${commandesAlivrer} commande(s) à livrer`,
-        type: 'vente',
-        priorite: 'haute',
-        dateEcheance: maintenant.toISOString(),
-        source: 'commercial',
-        automatique: true,
-      });
-    }
+    alertes.push(...alertesCommandes(commandesRes.data || [], maintenant));
 
     const tachesRes = await api
       .from('crm_taches')
